@@ -14,6 +14,6 @@ interface SpeechSynthesizer
     /** Null when ready, otherwise a reason the engine cannot run here. */
     public function unavailableReason(): ?string;
 
-    /** Write a mono MP3 of $text to $target. */
-    public function synthesize(string $text, VoiceSpec $voice, string $target): void;
+    /** A mono MP3 of $text. Storing it is VoiceLibrary's job. */
+    public function synthesize(string $text, VoiceSpec $voice): string;
 }

@@ -1,0 +1,23 @@
+# Read the documentation at https://github.com/thephpleague/flysystem-bundle/blob/master/docs/1-getting-started.md
+#
+# voices.storage holds every generated dialogue MP3 (App\Voice\VoiceCache): public objects on Hetzner Object
+# Storage, served to the players straight from S3, so nothing generated lives in public/ and a deploy needs
+# no copy of the audio. Same convention as zm's narration.storage (museado/narration).
+when@dev: &s3
+    flysystem:
+        storages:
+            voices.storage:
+                adapter: 'aws'
+                visibility: public
+                options:
+                    client: 'voices.s3_client'
+                    bucket: '%env(VOICES_S3_BUCKET)%'
+                    prefix: '%env(VOICES_S3_PREFIX)%'
+
+when@prod: *s3
+
+when@test:
+    flysystem:
+        storages:
+            voices.storage:
+                adapter: 'memory'

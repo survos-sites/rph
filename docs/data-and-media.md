@@ -4,7 +4,7 @@
 
 Fountain import inputs are in local `data/scripts/`, ignored by Git. The recovered Clementine, Bob/Sandy, interview and joke files live there. Original recovered sources and the Oz Celtx archive are under ignored `var/script-recovery/`; extracted Celtx assets live under ignored `var/celtx/`. These directories do not arrive on the live server from a Git deployment.
 
-The repository does contain Oz cast/direction/shot JSON, SVG character portraits, and the small prototype JPEG shot cache under `public/media/shots/oz/`. Generated voices under `public/media/voices/` are ignored. Therefore the repo currently mixes small demo illustrations with local-only inputs/audio; it is not a complete production dataset or media backup.
+The repository does contain Oz cast/direction/shot JSON, SVG character portraits, and the small prototype JPEG shot cache under `public/media/shots/oz/`. Generated voices live on S3 in the voice library (see `docs/voices-stage-comic-handoff.md`), not in the repository. Therefore the repo currently mixes small demo illustrations with local-only inputs/audio; it is not a complete production dataset or media backup.
 
 ## Big Fish
 

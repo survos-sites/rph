@@ -9,6 +9,7 @@ use App\Service\FountainAnnotations;
 use App\Service\FountainParser;
 use App\Service\ScenePlayerService;
 use App\Voice\LineVoice;
+use App\Voice\VoiceLibrary;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
@@ -33,6 +34,7 @@ final class FountainTimeline
         private readonly LineVoice $lines,
         private readonly ScenePlayerService $player,
         private readonly TimelineMedia $media,
+        private readonly VoiceLibrary $library,
         #[Autowire('%kernel.project_dir%')] private readonly string $projectDir,
     ) {}
 
@@ -75,11 +77,11 @@ final class FountainTimeline
                     $parenthetical = $previous && ElementType::Parenthetical === $previous->type && $previous->speaker === $element->speaker ? $previous->text : null;
                     $voice = $this->lines->spec($profiles[$element->speaker ?? ''] ?? [], $parenthetical, $element->notes);
                     $key = $voice->key($element->text);
-                    $url = '/media/voices/'.$key.'.mp3';
-                    if (!is_file($this->media->publicPath($url))) {
+                    $clip = $this->library->has($voice, $element->text) ? $this->library->find($voice, $element->text) : null;
+                    if (null === $clip) {
                         $missing[] = sprintf('voice for %s "%s" (run app:voices)', $element->speaker, $element->text);
                     } else {
-                        [$trim, $length] = $this->media->speechRange($url);
+                        [$trim, $length] = [$clip->speechStart, $clip->speechDuration];
                         $start = max($beat, $c - (float) ($a['ovl'] ?? 0));
                         $fx = $a['fx'] ?? 'none';
                         $sounds[] = ['category' => 'Dialogue', 'id' => 'voice:'.$key.('none' === $fx ? '' : ':'.$fx), 'start' => $start, 'trim' => $trim, 'length' => $length,

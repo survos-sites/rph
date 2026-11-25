@@ -24,7 +24,12 @@
 ### Voices
 - Pass Fountain parentheticals as VoiceStudio `instructions` so the delivery follows the script, the same signal the stage uses for faces. Test this with OmniVoice; KittenTTS probably ignores instructions.
 - Use VoiceStudio's `/v1/audio/transcriptions` (word timestamps) for real lip-sync timing, and later for rehearsal mode: the actor speaks a line and rph checks it.
-- Production: VoiceStudio and `say` are local Mac tools, so audio must be pre-generated and shipped or stored for a Linux deploy.
+- Production: VoiceStudio and `say` are local Mac tools, so voices are generated on the Mac and written straight to S3; the server only plays them.
+  - `App\Voice\VoiceLibrary` is the single way in: `generate()`, `find()`, `has()`, `url()`, `derive()` (fx, retimed takes). Clips are `{aa}/{key}.mp3` plus a `{key}.json` sidecar (seconds, speech range) in `voices.storage` (Hetzner Object Storage, bucket `VOICES_S3_BUCKET=museado`, prefix `VOICES_S3_PREFIX=rph/voices`, public objects; the bucket already allows CORS GET, which the VRM stage's lip-sync analyser needs).
+  - Nothing is written to `public/media/voices/` any more. Old `/media/voices/<key>.mp3` and `/media/generated/<script>/fx/<key>-<fx>.mp3` URLs saved in `data/` redirect to S3 (`VoiceAudioController`).
+  - Credentials: `AWS_S3_ACCESS_ID` / `AWS_S3_ACCESS_SECRET` (the Hetzner project key, same as zm) in `.env.local` and Dokku config.
+  - Move an existing local cache once with `bin/console app:voices:upload [--from=<other checkout>/public] [--rewrite-db]`.
+  - Likely next step: replace the library with a shared voice/speech bundle (mono's media-bundle `src/Speech`, proposed as `survos/speech-bundle`), which keeps the same find / generate / url shape.
 
 ### 3D stage
 - Give each character its own VRM, for example made in VRoid Studio. Right now Tin Man, Scarecrow and Lion share Seed-san, tinted, mechanical back-arm included.

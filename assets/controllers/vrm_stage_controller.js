@@ -28,6 +28,9 @@ export default class extends Controller {
         this.generation = 0;
         this.speakerId = null;
         this.audio = new Audio();
+        // Voices are served from S3 (VoiceLibrary). The lip-sync analyser reads this element through Web Audio,
+        // which hears only silence from cross-origin audio fetched without CORS.
+        this.audio.crossOrigin = 'anonymous';
         this.levels = new Uint8Array(512);
         this.setupScene();
         try {

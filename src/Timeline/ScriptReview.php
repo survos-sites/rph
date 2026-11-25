@@ -36,8 +36,8 @@ final readonly class ScriptReview
         foreach ($scenes as $scene) {
             foreach ($scene['elements'] as $element) {
                 if ($url = $element['audio']) {
-                    $path = $this->media->publicPath($url);
-                    $files[$url] = [filemtime($path), filesize($path)];
+                    // Library URLs are content-addressed, so the URL alone identifies the audio.
+                    $files[$url] = true;
                 }
             }
         }

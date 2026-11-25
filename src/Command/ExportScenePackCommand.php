@@ -8,6 +8,7 @@ use App\Enum\ElementType;
 use App\Repository\ScriptRepository;
 use App\Service\ScenePlayerService;
 use App\Service\ProductionDataService;
+use App\Voice\VoiceLibrary;
 use App\Voice\VoiceResolver;
 use Symfony\Component\Console\Attribute\Argument;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -15,7 +16,6 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Style\SymfonyStyle;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Filesystem\Filesystem;
-use Symfony\Component\Process\Process;
 
 #[AsCommand('app:scene-pack', 'Export persisted RPH scenes, cast and cached voices for the Unity prototype')]
 final class ExportScenePackCommand
@@ -25,6 +25,7 @@ final class ExportScenePackCommand
         private readonly ScenePlayerService $player,
         private readonly ProductionDataService $production,
         private readonly VoiceResolver $voices,
+        private readonly VoiceLibrary $library,
         #[Autowire('%kernel.project_dir%')] private readonly string $projectDir,
     ) {}
 
@@ -54,19 +55,18 @@ final class ExportScenePackCommand
             $time = 0.0;
             $beats = [];
             foreach ($scene->elements as $element) {
-                $key = $this->voices->resolve($profiles[$element->character?->name ?? ''] ?? [])->key($element->text);
+                $voice = $this->voices->resolve($profiles[$element->character?->name ?? ''] ?? []);
+                $key = $voice->key($element->text);
                 $audio = null;
                 $duration = max(2.0, min(10.0, str_word_count($element->text) / 4));
                 if (ElementType::Dialogue === $element->type) {
-                    $path = $this->projectDir.'/public/media/voices/'.$key.'.mp3';
-                    if (!is_file($path)) {
-                        $io->error('Prepare cached voices first: app:voices '.$scriptId);
+                    $clip = $this->library->find($voice, $element->text);
+                    if (null === $clip) {
+                        $io->error('Prepare voices first: app:voices '.$scriptId);
 
                         return Command::FAILURE;
                     }
-                    $probe = new Process(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'json', $path]);
-                    $probe->mustRun();
-                    $duration = (float) json_decode($probe->getOutput(), true, flags: JSON_THROW_ON_ERROR)['format']['duration'] + .3;
+                    $duration = $clip->seconds + .3;
                     $audio = 'SurvosOz/Voices/'.$key;
                 }
                 $direction = $directions['beats'][(string) $scene->sequence.':'.$element->sequence] ?? [];
