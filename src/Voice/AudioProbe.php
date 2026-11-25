@@ -32,8 +32,10 @@ final class AudioProbe
         preg_match_all('/silence_end: ([\d.]+)/', $process->getErrorOutput(), $ends);
         $start = isset($starts[1][0], $ends[1][0]) && (float) $starts[1][0] < 0.02 ? (float) $ends[1][0] : 0.0;
         $end = $total;
+        // Trailing silence: older ffmpeg leaves the last silence open, newer ffmpeg closes it at end of stream.
         $lastStart = (float) (end($starts[1]) ?: $total);
-        if ($lastStart > $start && count($starts[1]) > count($ends[1])) {
+        $lastEnd = (float) (end($ends[1]) ?: 0.0);
+        if ($lastStart > $start && (count($starts[1]) > count($ends[1]) || $lastEnd >= $total - 0.05)) {
             $end = $lastStart;
         }
         // Keep a few frames of air on each side.
