@@ -30,6 +30,20 @@ services:
             $baseUrl: '%env(VOICESTUDIO_URL)%'
             $apiKey: '%env(default::VOICESTUDIO_API_KEY)%'
 
+    # Hetzner Object Storage speaks S3 but not AWS's virtual-host addressing, hence the explicit endpoint and
+    # path-style requests (as in zm). Used by voices.storage (config/packages/flysystem.yaml).
+    voices.s3_client:
+        class: Aws\S3\S3Client
+        arguments:
+            -
+                version: '2006-03-01'
+                region: '%env(AWS_S3_REGION)%'
+                endpoint: '%env(S3_ENDPOINT)%'
+                use_path_style_endpoint: true
+                credentials:
+                    key: '%env(AWS_S3_ACCESS_ID)%'
+                    secret: '%env(AWS_S3_ACCESS_SECRET)%'
+
     # add more service definitions when explicit configuration is needed
     # please note that last definitions always *replace* previous ones
 

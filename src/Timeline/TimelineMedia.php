@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace App\Timeline;
 
+use App\Voice\AudioProbe;
+use App\Voice\VoiceLibrary;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Filesystem\Filesystem;
-use Symfony\Component\Process\Process;
 
 /**
  * Media for a script's timeline. IDs in the OTIO are stable (`img:jess-in-crowd`, `sfx:impact.bumper-plow`,
@@ -14,7 +15,8 @@ use Symfony\Component\Process\Process;
  * recorded media changes the manifest, never the OTIO.
  *
  * - data/media/<script>.json is the committed manifest: file, kind, provenance.
- * - Files live under public/media/generated/<script>/ (ignored, like the voice cache).
+ * - Files live under public/media/generated/<script>/ (ignored). Voices, and their fx variants, live in the
+ *   VoiceLibrary on S3 and resolve to its URLs.
  * - A picture with no file gets a labeled storyboard placeholder; missing audio is left out and reported.
  */
 final class TimelineMedia
@@ -24,6 +26,8 @@ final class TimelineMedia
 
     public function __construct(
         #[Autowire('%kernel.project_dir%')] private readonly string $projectDir,
+        private readonly VoiceLibrary $voices,
+        private readonly AudioProbe $probe,
     ) {}
 
     /** @return array{images: array<string, array<string, mixed>>, audio: array<string, array<string, mixed>>} */
@@ -51,7 +55,7 @@ final class TimelineMedia
         return match ($type) {
             'asset' => $this->reviewAsset($name),
             'caption' => ['id' => $id, 'url' => '/media/caption-layer.svg', 'kind' => 'image'],
-            'voice' => ['id' => $id, 'url' => $this->voiceUrl($scriptId, $name), 'kind' => 'audio', 'credit' => 'Generated voice · VoiceStudio'],
+            'voice' => ['id' => $id, 'url' => $this->voiceUrl($name), 'kind' => 'audio', 'credit' => 'Generated voice · VoiceStudio'],
             'img' => isset($manifest['images'][$name]) && is_file($this->publicPath($manifest['images'][$name]['file']))
                 ? ['id' => $id, 'url' => $manifest['images'][$name]['file'], 'kind' => 'image', 'credit' => (string) ($manifest['images'][$name]['credit'] ?? '')]
                 : ['id' => $id, 'url' => $this->placeholderUrl($scriptId, $name), 'kind' => 'image', 'credit' => 'Placeholder'],
@@ -64,6 +68,13 @@ final class TimelineMedia
 
     private function reviewAsset(string $url): array
     {
+        if (null !== ($path = $this->voices->resolve($url))) {
+            if (!$this->voices->exists($path)) {
+                throw new \DomainException('Missing voice: '.$url);
+            }
+
+            return ['id' => 'asset:'.$url, 'url' => $this->voices->publicUrl($path), 'kind' => 'audio'];
+        }
         if (!str_starts_with($url, '/media/') || str_contains($url, '..') || !is_file($this->publicPath($url))) {
             throw new \DomainException('Missing local review asset: '.$url);
         }
@@ -77,13 +88,14 @@ final class TimelineMedia
         return null !== $entry && is_file($this->publicPath($entry['file']));
     }
 
-    /** Seconds of an audio file, as ffprobe reports it. */
+    /** Seconds of an audio file; voices come from their library sidecar, other files from ffprobe. */
     public function duration(string $url): float
     {
-        $process = new Process(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', $this->publicPath($url)]);
-        $process->mustRun();
+        if (null !== $this->voices->resolve($url)) {
+            return ($this->voices->findUrl($url) ?? throw new \DomainException('Missing voice: '.$url))->seconds;
+        }
 
-        return (float) trim($process->getOutput());
+        return $this->probe->duration($this->publicPath($url));
     }
 
     /**
@@ -93,45 +105,31 @@ final class TimelineMedia
      */
     public function speechRange(string $url): array
     {
-        $total = $this->duration($url);
-        $process = new Process(['ffmpeg', '-hide_banner', '-i', $this->publicPath($url), '-af', 'silencedetect=n=-40dB:d=0.08', '-f', 'null', '-']);
-        $process->mustRun();
-        preg_match_all('/silence_start: ([\d.]+)/', $process->getErrorOutput(), $starts);
-        preg_match_all('/silence_end: ([\d.]+)/', $process->getErrorOutput(), $ends);
-        $start = isset($starts[1][0], $ends[1][0]) && (float) $starts[1][0] < 0.02 ? (float) $ends[1][0] : 0.0;
-        $end = $total;
-        $lastStart = (float) (end($starts[1]) ?: $total);
-        if ($lastStart > $start && count($starts[1]) > count($ends[1])) {
-            $end = $lastStart;
-        }
-        // Keep a few frames of air on each side.
-        $start = max(0.0, $start - 0.04);
-        $end = min($total, $end + 0.08);
+        if (null !== $this->voices->resolve($url)) {
+            $clip = $this->voices->findUrl($url) ?? throw new \DomainException('Missing voice: '.$url);
 
-        return [round($start, 3), round(max(0.1, $end - $start), 3)];
+            return [$clip->speechStart, $clip->speechDuration];
+        }
+
+        return $this->probe->speechRange($this->publicPath($url));
     }
 
-    private function voiceUrl(string $scriptId, string $name): string
+    private function voiceUrl(string $name): string
     {
         [$key, $fx] = explode(':', $name, 2) + [1 => null];
-        $source = '/media/voices/'.$key.'.mp3';
+        $source = $this->voices->findKey($key) ?? throw new \DomainException('Missing voice '.$key.' (run app:voices)');
         if (null === $fx || 'none' === $fx) {
-            return $source;
+            return $source->url;
         }
-        $url = sprintf('/media/generated/%s/fx/%s-%s.mp3', $scriptId, $key, $fx);
-        if (!is_file($this->publicPath($url)) && is_file($this->publicPath($source))) {
-            $filter = match ($fx) {
-                'phone' => 'highpass=f=320,lowpass=f=3200,acompressor=threshold=-18dB:ratio=4,volume=1.2',
-                'car-speaker' => 'highpass=f=200,lowpass=f=4500,aecho=0.6:0.3:12:0.15',
-                'pa' => 'highpass=f=250,lowpass=f=5000,aecho=0.7:0.5:90|180:0.35|0.2,volume=1.1',
-                'radio' => 'highpass=f=400,lowpass=f=3800',
-                default => throw new \DomainException('Unknown fx '.$fx),
-            };
-            (new Filesystem())->mkdir(\dirname($this->publicPath($url)));
-            (new Process(['ffmpeg', '-y', '-v', 'error', '-i', $this->publicPath($source), '-af', $filter, $this->publicPath($url)]))->mustRun();
-        }
+        $filter = match ($fx) {
+            'phone' => 'highpass=f=320,lowpass=f=3200,acompressor=threshold=-18dB:ratio=4,volume=1.2',
+            'car-speaker' => 'highpass=f=200,lowpass=f=4500,aecho=0.6:0.3:12:0.15',
+            'pa' => 'highpass=f=250,lowpass=f=5000,aecho=0.7:0.5:90|180:0.35|0.2,volume=1.1',
+            'radio' => 'highpass=f=400,lowpass=f=3800',
+            default => throw new \DomainException('Unknown fx '.$fx),
+        };
 
-        return $url;
+        return $this->voices->derive($source, $fx, ['-af', $filter])->url;
     }
 
     /**

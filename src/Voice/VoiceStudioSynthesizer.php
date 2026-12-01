@@ -41,7 +41,7 @@ final readonly class VoiceStudioSynthesizer implements SpeechSynthesizer
         }
     }
 
-    public function synthesize(string $text, VoiceSpec $voice, string $target): void
+    public function synthesize(string $text, VoiceSpec $voice): string
     {
         $options = ['voice' => $voice->voice, 'response_format' => 'mp3'];
         if (null !== $voice->instructions) {
@@ -61,10 +61,7 @@ final readonly class VoiceStudioSynthesizer implements SpeechSynthesizer
         } catch (PlatformException|ExceptionInterface $e) {
             throw new \RuntimeException(sprintf('VoiceStudio failed for voice "%s": %s', $voice->voice, $e->getMessage()), previous: $e);
         }
-        $partial = $target.'.tmp.mp3';
-        if (false === file_put_contents($partial, $audio)) {
-            throw new \RuntimeException('Unable to write '.$partial);
-        }
-        rename($partial, $target);
+
+        return $audio;
     }
 }

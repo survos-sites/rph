@@ -13,18 +13,6 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 
 final class VoiceStudioSynthesizerTest extends TestCase
 {
-    private string $target;
-
-    protected function setUp(): void
-    {
-        $this->target = sys_get_temp_dir().'/rph-vs-test-'.bin2hex(random_bytes(4)).'.mp3';
-    }
-
-    protected function tearDown(): void
-    {
-        @unlink($this->target);
-    }
-
     public function testPostsOpenAiSpeechRequestAndWritesAudio(): void
     {
         $request = null;
@@ -34,12 +22,12 @@ final class VoiceStudioSynthesizerTest extends TestCase
             return new MockResponse('ID3-fake-mp3', ['response_headers' => ['content-type' => 'audio/mpeg']]);
         });
         $synth = $this->synthesizer($http, 'http://127.0.0.1:3900/');
-        $synth->synthesize('Hello there', new VoiceSpec('voicestudio', 'expr-voice-3-f', 'kittentts', 'cheerful'), $this->target);
+        $audio = $synth->synthesize('Hello there', new VoiceSpec('voicestudio', 'expr-voice-3-f', 'kittentts', 'cheerful'));
 
         self::assertSame('POST', $request[0]);
         self::assertSame('http://127.0.0.1:3900/v1/audio/speech', $request[1]);
         self::assertEquals(['model' => 'kittentts', 'input' => 'Hello there', 'voice' => 'expr-voice-3-f', 'response_format' => 'mp3', 'instructions' => 'cheerful'], $request[2]);
-        self::assertSame('ID3-fake-mp3', file_get_contents($this->target));
+        self::assertSame('ID3-fake-mp3', $audio);
     }
 
     public function testReportsVoiceStudioErrorMessage(): void
@@ -48,11 +36,7 @@ final class VoiceStudioSynthesizerTest extends TestCase
         $synth = $this->synthesizer($http, 'http://127.0.0.1:3900');
 
         $this->expectExceptionMessage('VoiceStudio failed for voice "x": HTTP 400 returned for "http://127.0.0.1:3900/v1/audio/speech": Accept the OmniVoice licence in the app first');
-        try {
-            $synth->synthesize('Hi', new VoiceSpec('voicestudio', 'x', 'omnivoice'), $this->target);
-        } finally {
-            self::assertFileDoesNotExist($this->target);
-        }
+        $synth->synthesize('Hi', new VoiceSpec('voicestudio', 'x', 'omnivoice'));
     }
 
     public function testSendsSpeedSeedAndSteps(): void
@@ -63,7 +47,7 @@ final class VoiceStudioSynthesizerTest extends TestCase
 
             return new MockResponse('ID3', ['response_headers' => ['content-type' => 'audio/mpeg']]);
         });
-        $this->synthesizer($http, 'http://127.0.0.1:3900')->synthesize('Hi', new VoiceSpec('voicestudio', 'x', 'omnivoice', null, 1.25, 7, 16), $this->target);
+        $this->synthesizer($http, 'http://127.0.0.1:3900')->synthesize('Hi', new VoiceSpec('voicestudio', 'x', 'omnivoice', null, 1.25, 7, 16));
 
         self::assertSame([1.25, 7, 16], [$body['speed'], $body['seed'], $body['num_step']]);
         self::assertArrayNotHasKey('instructions', $body);
@@ -74,7 +58,7 @@ final class VoiceStudioSynthesizerTest extends TestCase
         $http = new MockHttpClient(new MockResponse(json_encode(['detail' => 'Queue full']), ['http_code' => 429]));
 
         $this->expectExceptionMessage('VoiceStudio failed for voice "x": Rate limit exceeded. HTTP 429 returned');
-        $this->synthesizer($http, 'http://127.0.0.1:3900')->synthesize('Hi', new VoiceSpec('voicestudio', 'x', 'kittentts'), $this->target);
+        $this->synthesizer($http, 'http://127.0.0.1:3900')->synthesize('Hi', new VoiceSpec('voicestudio', 'x', 'kittentts'));
     }
 
     public function testHealthStaysOnTheHttpClient(): void

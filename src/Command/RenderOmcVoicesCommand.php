@@ -4,23 +4,21 @@ declare(strict_types=1);
 namespace App\Command;
 
 use App\Omc\Production;
-use App\Voice\{LineVoice, VoiceStudioSynthesizer};
+use App\Voice\{LineVoice, VoiceLibrary};
 use Symfony\Component\Console\Attribute\{AsCommand, Argument, Option};
 use Symfony\Component\Console\Style\SymfonyStyle;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Filesystem\Filesystem;
-use Symfony\Component\Process\Process;
 
 #[AsCommand('app:omc:voices', 'Render selected catalog dialogue locally and ripple the edit to the measured audio durations')]
 final readonly class RenderOmcVoicesCommand
 {
-    public function __construct(private LineVoice $voices, private VoiceStudioSynthesizer $synth, #[Autowire('%kernel.project_dir%')] private string $dir) {}
+    public function __construct(private LineVoice $voices, private VoiceLibrary $library, #[Autowire('%kernel.project_dir%')] private string $dir) {}
     public function __invoke(SymfonyStyle $io, #[Argument] string $slug, #[Option('Comma-separated element IDs (required for selective generation)')] string $only = ''): int
     {
         throw new \LogicException('Legacy JSON writer disabled. Use catalog editing services for SQLite-backed works.');
         if (trim($only) === '') throw new \InvalidArgumentException('Specify --only with dialogue element IDs.');
         $production = new Production($slug, $this->dir.'/data');
-        if ($reason = $this->synth->unavailableReason()) throw new \RuntimeException($reason);
         $wanted = array_fill_keys(explode(',', $only), true);
         $documents = []; $originals = [];
         foreach (Production::extension($production->project(), 'rph.project/1')['files'] as $file) {
@@ -39,17 +37,10 @@ final readonly class RenderOmcVoicesCommand
             $profile = Production::extension($character, 'rph.character/1')['voice'];
             $direction = $line['direction']['say'] ?? 'Conversational, natural delivery.';
             $spec = $this->voices->spec($profile, $direction);
-            $url = '/media/voices/'.$spec->key($line['text']).'.mp3';
-            $target = $this->dir.'/public'.$url;
-            $fs->mkdir(dirname($target));
-            if (!is_file($target)) {
-                $io->writeln('Generating '.$id.': '.$line['text']);
-                $this->synth->synthesize($line['text'], $spec, $target);
-            }
-            $probe = new Process(['ffprobe','-v','error','-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1',$target]);
-            $probe->mustRun();
-            $duration = (float) trim($probe->getOutput());
-            if ($duration <= 0) throw new \RuntimeException('Empty audio for '.$id);
+            $clip = $this->library->generate($spec, $line['text']);
+            if ($clip->generated) $io->writeln('Generated '.$id.': '.$line['text']);
+            $url = $clip->url;
+            $duration = $clip->seconds;
             foreach ($documents as &$entities) foreach ($entities as &$entity) foreach ($entity['customData'] ?? [] as $i => $custom) {
                 if ($custom['namespace'] !== 'rph.edit/1') continue;
                 $edit = &$entity['customData'][$i]['value'];

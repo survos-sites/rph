@@ -2,13 +2,12 @@
 declare(strict_types=1);
 namespace App\Production;
 use App\Omc\Production;
-use App\Voice\{LineVoice,VoiceStudioSynthesizer};
+use App\Voice\{LineVoice,VoiceLibrary};
 use Survos\Omc\Storage\WorkingCatalog;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
-use Symfony\Component\Process\Process;
 final readonly class ProductionEditor
 {
- public function __construct(#[Autowire('%kernel.project_dir%')] private string $root,private LineVoice $voice,private VoiceStudioSynthesizer $synth) {}
+ public function __construct(#[Autowire('%kernel.project_dir%')] private string $root,private LineVoice $voice,private VoiceLibrary $library) {}
  public function reviseSceneHeading(string $work,string $sceneId,string $heading,int $expectedRevision): array {
   $p=new Production($work,$this->root.'/data');
   $matches=array_values(array_filter($p->all('NarrativeScene'),fn($e)=>$e['identifier'][0]['identifierValue']===$sceneId));
@@ -46,12 +45,10 @@ final readonly class ProductionEditor
   }
   unset($direction->audioStatus,$direction->timingStatus,$direction->estimatedFrames);
   $profile=Production::extension($speaker,'rph.character/1')['voice'];$spec=$this->voice->spec($profile,$delivery);
-  $url='/media/voices/'.$spec->key($text).'.mp3';$target=$this->root.'/public'.$url;
-  if(!is_file($target))$this->synth->synthesize($text,$spec,$target);
-  $probe=new Process(['ffprobe','-v','error','-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1',$target]);$probe->mustRun();$seconds=(float)trim($probe->getOutput());
+  $take=$this->library->generate($spec,$text);$url=$take->url;$seconds=$take->seconds;
   $fps=$p->edit()['fps'];$slot=$clip['duration_frames']/$fps;
   // Preserve the established cut. Only modest speed adjustment is permitted; never truncate speech.
-  if($seconds>$slot){$tempo=$seconds/$slot;if($tempo>1.25)throw new \RuntimeException('Take exceeds its slot; explicit retiming is required. Generated candidate retained, no database edits.');$url=substr($url,0,-4).'-slot'.$clip['duration_frames'].'.mp3';$out=$this->root.'/public'.$url;(new Process(['ffmpeg','-y','-v','error','-i',$target,'-af','atempo='.$tempo,$out]))->mustRun();$seconds=$slot;}
+  if($seconds>$slot){$tempo=$seconds/$slot;if($tempo>1.25)throw new \RuntimeException('Take exceeds its slot; explicit retiming is required. Generated candidate retained, no database edits.');$url=$this->library->derive($take,'slot'.$clip['duration_frames'],['-af','atempo='.$tempo])->url;$seconds=$slot;}
   $speech=(object)['text'=>$text,'instructions'=>$spec->instructions,'model'=>$spec->model,'seed'=>$spec->seed,'voice'=>$spec->voice];
   $version=null;
   $r=$db->revise($expectedRevision,'rph:mcp',function($d)use($line,$text,$direction,$clip,$speaker,$url,$speech,$seconds,&$version){

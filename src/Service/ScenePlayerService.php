@@ -8,6 +8,7 @@ use App\Entity\Scene;
 use App\Entity\Script;
 use App\Enum\ElementType;
 use App\Voice\LineVoice;
+use App\Voice\VoiceLibrary;
 use App\Voice\VoiceResolver;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
@@ -20,6 +21,7 @@ final class ScenePlayerService
         private readonly ProductionDataService $production,
         private readonly VoiceResolver $voices,
         private readonly LineVoice $lines,
+        private readonly VoiceLibrary $library,
     ) {}
 
     /** @return array<string, mixed> */
@@ -46,8 +48,7 @@ final class ScenePlayerService
                 ];
             }
             // Same per-line direction as app:voices, so the player finds the file that command cached.
-            $voiceKey = $this->lines->forElement($profiles[$role?->name ?? ''] ?? [], $element, $before)->key($element->text);
-            $audioPath = '/media/voices/'.$voiceKey.'.mp3';
+            $voice = $this->lines->forElement($profiles[$role?->name ?? ''] ?? [], $element, $before);
             $elements[] = [
                 'id' => $element->id,
                 'sequence' => $element->sequence,
@@ -56,7 +57,7 @@ final class ScenePlayerService
                 'characterId' => $role?->id,
                 'speaker' => $role?->name,
                 'shot' => $shots[$element->id] ?? null,
-                'audio' => ElementType::Dialogue === $element->type && is_file($this->projectDir.'/public'.$audioPath) ? $audioPath : null,
+                'audio' => ElementType::Dialogue === $element->type && $this->library->has($voice, $element->text) ? $this->library->url($voice, $element->text) : null,
             ];
         }
         // A nonspeaking companion belongs in the visual cast without invented dialogue.
